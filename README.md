@@ -115,7 +115,10 @@ Use **Reconfigure** on the integration entry to re-run these checks at any time 
 **Diagnostic sensors**
 - **Connection status:** OK, or Unreachable when the device isn't heard or the
   last command or read failed.
-- **Updated last:** when the status was last read.
+- **Updated last:** how recent the last status read is: Within 10 minutes,
+  Over 10 minutes ago, Over an hour ago or Over a day ago. It changes only when
+  the status goes stale or recovers. The exact time is its **Device status
+  updated** attribute.
 - **Batteries replaced:** when new batteries were last seen, meaning the
   battery level rose by more than 10 points to 90 % or more. Unknown until
   then.

@@ -560,7 +560,8 @@ class AerSmartMaticCard extends HTMLElement {
     const auto = this._state("auto");
     const mode = status ? status.state : "unknown";
     const sub = this._areaName();
-    const read = updated && !["unknown", "unavailable"].includes(updated.state) ? updated.state : null;
+    // Updated last's state is a step (within 10 minutes, ...); the time is its attribute.
+    const read = (updated && updated.attributes.device_status_updated) || null;
     const pct = (s) => (s && !["unknown", "unavailable"].includes(s.state) ? `${Math.round(Number(s.state))}%` : "–");
     const low = battery && Number(battery.state) < LOW_BATTERY;
     const refillPct = refill ? Math.max(0, Math.min(100, Number(refill.state) || 0)) : 0;

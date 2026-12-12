@@ -46,13 +46,6 @@ class SmartMaticReachableBinarySensor(SmartMaticBinarySensor):
     def is_on(self) -> bool | None:
         return self._instance.reachable
 
-    @property
-    def extra_state_attributes(self) -> dict[str, str | None]:
-        # An attribute rather than a timestamp sensor: attribute changes
-        # don't add activity log entries.
-        last = self._instance.last_update
-        return {"last_update": last.isoformat() if last else None}
-
 
 class SmartMaticBluetoothLinkBinarySensor(SmartMaticBinarySensor):
     """Whether a Bluetooth link is open right now (Active/Idle).

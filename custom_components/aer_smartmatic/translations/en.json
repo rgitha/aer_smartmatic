@@ -177,7 +177,18 @@
                 "name": "Signal strength"
             },
             "updated_last": {
-                "name": "Updated last"
+                "name": "Updated last",
+                "state": {
+                    "within_10_minutes": "Within 10 minutes",
+                    "over_10_minutes": "Over 10 minutes ago",
+                    "over_hour": "Over an hour ago",
+                    "over_day": "Over a day ago"
+                },
+                "state_attributes": {
+                    "device_status_updated": {
+                        "name": "Device status updated"
+                    }
+                }
             },
             "batteries_replaced": {
                 "name": "Batteries replaced"

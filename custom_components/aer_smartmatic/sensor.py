@@ -23,6 +23,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util import dt as dt_util
 
+from .const import UPDATED_LAST_OPTIONS
 from .coordinator import SmartMaticCoordinator
 from .entity import SmartMaticEntity
 from .godrej import DeviceStatus
@@ -278,15 +279,21 @@ class SmartMaticSchedulesSensor(SmartMaticEntity, SensorEntity, RestoreEntity):
 
 
 class SmartMaticUpdatedLastSensor(SmartMaticEntity, SensorEntity):
-    """When the last status read succeeded.
+    """How recent the last successful status read is, in steps: within 10
+    minutes, over 10 minutes, over an hour, over a day. The exact time is
+    its Device status updated attribute.
 
-    Named to sort next to the Update status button on the device page.
+    Steps rather than a timestamp: a timestamp changes at every read, and
+    each change is an Activity entry. A step changes only when the status
+    goes stale or recovers. Named to sort next to the Update status button
+    on the device page.
     """
 
     # Not "last_update": that was an older entity, removed on upgrade.
     _key = "updated_last"
     _attr_translation_key = "updated_last"
-    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = UPDATED_LAST_OPTIONS
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     @property
@@ -294,8 +301,13 @@ class SmartMaticUpdatedLastSensor(SmartMaticEntity, SensorEntity):
         return True
 
     @property
-    def native_value(self) -> datetime | None:
-        return self._instance.last_update
+    def native_value(self) -> str | None:
+        return self.coordinator.updated_last()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        last = self._instance.last_update
+        return {"device_status_updated": last.isoformat() if last else None}
 
 
 class _BatteryLevel(ExtraStoredData):

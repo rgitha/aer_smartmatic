@@ -515,14 +515,14 @@ async def test_health_entities(hass):
     assert status.attributes["friendly_name"] == "Hall Connection status"
     assert ent_reg.async_get(status_id).translation_key == "status"
 
-    # A status reply arrives: OK, with the time as an attribute.
+    # A status reply arrives: OK. The time is on Updated last, not here.
     from test_devicestatus_frame import FRAME
     instance.schedules = []  # known: no startup schedule read in this test
     deliver_status(instance, FRAME)
     await hass.async_block_till_done()
     status = hass.states.get(status_id)
     assert status.state == "on"
-    assert status.attributes["last_update"] is not None
+    assert "last_update" not in status.attributes
 
     # The routine disconnect after an exchange changes nothing.
     instance._on_disconnect(None)
@@ -936,9 +936,53 @@ async def test_updated_last_sensor(hass):
     deliver_status(instance, FRAME)
     await hass.async_block_till_done()
     state = hass.states.get(sensor)
-    assert state.attributes["device_class"] == "timestamp"
+    assert state.attributes["device_class"] == "enum"
+    assert state.attributes["options"] == [
+        "within_10_minutes", "over_10_minutes", "over_hour", "over_day",
+    ]
+    assert state.state == "within_10_minutes"
+    # The exact time is an attribute.
+    assert state.attributes["device_status_updated"] == instance.last_update.isoformat()
+
+
+async def test_updated_last_moves_on_at_the_check_and_back_on_a_read(hass):
+    """The step changes at the minute's check as the read ages, without a
+    read; and a read brings it back. Between steps it doesn't change."""
+    from datetime import timedelta
     from homeassistant.util import dt as dt_util
-    assert dt_util.parse_datetime(state.state) == instance.last_update.replace(microsecond=0)
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+    from custom_components.aer_smartmatic.coordinator import POLL_CHECK_INTERVAL
+    from test_devicestatus_frame import FRAME
+
+    entry = make_entry(hass)
+    await setup_entry(hass, entry)
+    instance = entry.runtime_data.instance
+    instance.schedules = []
+    sensor = "sensor.hall_updated_last"
+    deliver_status(instance, FRAME)
+    await hass.async_block_till_done()
+    read_at = instance.last_update
+    changes = []
+    hass.bus.async_listen("state_changed", lambda e: changes.append(e.data["new_state"].state)
+                          if e.data["entity_id"] == sensor else None)
+
+    async def at(age):
+        with patch.object(dt_util, "utcnow", return_value=read_at + age):
+            async_fire_time_changed(hass, read_at + age + POLL_CHECK_INTERVAL)
+            entry.runtime_data._check_poll(read_at + age)
+            await hass.async_block_till_done()
+        return hass.states.get(sensor).state
+
+    assert await at(timedelta(minutes=11)) == "within_10_minutes"
+    assert changes == []  # no new step, no state change
+    assert await at(timedelta(minutes=13)) == "over_10_minutes"
+    assert await at(timedelta(minutes=30)) == "over_10_minutes"
+    assert await at(timedelta(hours=2)) == "over_hour"
+    assert await at(timedelta(days=2)) == "over_day"
+    assert changes == ["over_10_minutes", "over_hour", "over_day"]
+    deliver_status(instance, FRAME)
+    await hass.async_block_till_done()
+    assert hass.states.get(sensor).state == "within_10_minutes"
 
 
 async def test_stop_schedule_action(hass):

@@ -9,3 +9,15 @@ CONF_REPLY_CHAR = "reply_char"
 # Whether the device keeps time (found at setup; entries from before are
 # taken to). Without a clock it has no schedules.
 CONF_HAS_CLOCK = "has_clock"
+
+# Updated last: how recent the last status read is, in steps, from the
+# oldest. A read is due 10 minutes after the last one but only starts at the
+# next minute's check, and a poll can be held back a little, so the first
+# step allows 12 minutes; otherwise the value would flip at every read.
+UPDATED_LAST_WITHIN = "within_10_minutes"
+UPDATED_LAST_STEPS: tuple[tuple[int, str], ...] = (
+    (24 * 3600, "over_day"),
+    (3600, "over_hour"),
+    (12 * 60, "over_10_minutes"),
+)
+UPDATED_LAST_OPTIONS = [UPDATED_LAST_WITHIN, *(key for _, key in reversed(UPDATED_LAST_STEPS))]

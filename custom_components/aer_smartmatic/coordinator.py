@@ -29,6 +29,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_point_in_time, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
+from .const import UPDATED_LAST_STEPS, UPDATED_LAST_WITHIN
 from .godrej import SmartMatic
 from .godrej.events import (
     DEVICE_CONNECT,
@@ -69,6 +70,8 @@ class SmartMaticCoordinator(ActiveBluetoothDataUpdateCoordinator[None]):
         self.instance = instance
         self._update_now: asyncio.Task[None] | None = None
         self._next_change: CALLBACK_TYPE | None = None
+        # The Updated last step entities last showed.
+        self._shown_updated_last: str | None = None
 
     # --- lifecycle
 
@@ -98,7 +101,21 @@ class SmartMaticCoordinator(ActiveBluetoothDataUpdateCoordinator[None]):
 
         return _stop
 
+    def updated_last(self, now: datetime | None = None) -> str | None:
+        """How recent the last status read is, as an Updated last step;
+        None before the first read."""
+        last = self.instance.last_update
+        if last is None:
+            return None
+        age = ((now or dt_util.utcnow()) - last).total_seconds()
+        for after, key in UPDATED_LAST_STEPS:
+            if age > after:
+                return key
+        return UPDATED_LAST_WITHIN
+
     async def _on_device_event(self, _data: object) -> None:
+        # Entities update now, showing the current step.
+        self._shown_updated_last = self.updated_last()
         self.async_update_listeners()
 
     async def _on_schedules(self, _data: object) -> None:
@@ -124,7 +141,15 @@ class SmartMaticCoordinator(ActiveBluetoothDataUpdateCoordinator[None]):
 
     @callback
     def _check_poll(self, _now: datetime) -> None:
-        """Between advertisements: read if due, while the device is heard."""
+        """Between advertisements: read if due, while the device is heard.
+
+        Also moves Updated last on when the last read crosses a step, so
+        it changes only then, or when a read succeeds after one.
+        """
+        updated_last = self.updated_last()
+        if updated_last != self._shown_updated_last:
+            self._shown_updated_last = updated_last
+            self.async_update_listeners()
         info = self._last_service_info
         if info is not None and self.instance.heard and self.needs_poll(info):
             self._debounced_poll.async_schedule_call()
