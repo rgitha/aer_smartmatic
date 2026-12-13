@@ -117,8 +117,9 @@ Use **Reconfigure** on the integration entry to re-run these checks at any time 
   last command or read failed.
 - **Updated last:** how recent the last status read is: Within 10 minutes,
   Over 10 minutes ago, Over an hour ago or Over a day ago. It changes only when
-  the status goes stale or recovers. The exact time is its **Device status
-  updated** attribute.
+  the status goes stale or recovers, and shows Just now for a minute after
+  **Update status**. The exact time is its **Device status updated**
+  attribute.
 - **Batteries replaced:** when new batteries were last seen, meaning the
   battery level rose by more than 10 points to 90 % or more. Unknown until
   then.

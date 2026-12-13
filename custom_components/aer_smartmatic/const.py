@@ -15,9 +15,16 @@ CONF_HAS_CLOCK = "has_clock"
 # next minute's check, and a poll can be held back a little, so the first
 # step allows 12 minutes; otherwise the value would flip at every read.
 UPDATED_LAST_WITHIN = "within_10_minutes"
+# For a minute after a read someone asked for (Update status), as feedback
+# that it happened. Not after background reads: those would change the value
+# twice each time, an Activity entry each.
+UPDATED_LAST_JUST_NOW = "just_now"
+UPDATED_LAST_JUST_NOW_FOR = 60
 UPDATED_LAST_STEPS: tuple[tuple[int, str], ...] = (
     (24 * 3600, "over_day"),
     (3600, "over_hour"),
     (12 * 60, "over_10_minutes"),
 )
-UPDATED_LAST_OPTIONS = [UPDATED_LAST_WITHIN, *(key for _, key in reversed(UPDATED_LAST_STEPS))]
+UPDATED_LAST_OPTIONS = [
+    UPDATED_LAST_JUST_NOW, UPDATED_LAST_WITHIN, *(key for _, key in reversed(UPDATED_LAST_STEPS)),
+]

@@ -938,7 +938,7 @@ async def test_updated_last_sensor(hass):
     state = hass.states.get(sensor)
     assert state.attributes["device_class"] == "enum"
     assert state.attributes["options"] == [
-        "within_10_minutes", "over_10_minutes", "over_hour", "over_day",
+        "just_now", "within_10_minutes", "over_10_minutes", "over_hour", "over_day",
     ]
     assert state.state == "within_10_minutes"
     # The exact time is an attribute.
@@ -1538,3 +1538,37 @@ async def test_address_is_ignored_when_a_device_is_picked(hass):
         result, _ = await finish_progress(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"]["mac"] == MAC
+
+
+async def test_updated_last_shows_just_now_after_update_status(hass):
+    """A read someone asked for shows Just now for a minute, then the usual
+    step; a background read never does."""
+    from datetime import timedelta
+    from homeassistant.util import dt as dt_util
+    from test_devicestatus_frame import FRAME
+
+    entry = make_entry(hass)
+    await setup_entry(hass, entry)
+    coordinator = entry.runtime_data
+    instance = coordinator.instance
+    instance.schedules = []
+    sensor = "sensor.hall_updated_last"
+    # A background read: Within 10 minutes.
+    deliver_status(instance, FRAME)
+    await hass.async_block_till_done()
+    assert hass.states.get(sensor).state == "within_10_minutes"
+
+    async def read(**kwargs):
+        deliver_status(instance, FRAME)
+        return True
+
+    with patch.object(instance, "connect", side_effect=read), \
+         patch.object(instance, "read_schedules_quietly", AsyncMock()):
+        await coordinator.async_update_now()
+        await hass.async_block_till_done()
+    assert hass.states.get(sensor).state == "just_now"
+    read_at = instance.last_update
+    with patch.object(dt_util, "utcnow", return_value=read_at + timedelta(seconds=61)):
+        coordinator._check_poll(read_at + timedelta(seconds=61))
+        await hass.async_block_till_done()
+    assert hass.states.get(sensor).state == "within_10_minutes"

@@ -29,7 +29,12 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_point_in_time, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
-from .const import UPDATED_LAST_STEPS, UPDATED_LAST_WITHIN
+from .const import (
+    UPDATED_LAST_JUST_NOW,
+    UPDATED_LAST_JUST_NOW_FOR,
+    UPDATED_LAST_STEPS,
+    UPDATED_LAST_WITHIN,
+)
 from .godrej import SmartMatic
 from .godrej.events import (
     DEVICE_CONNECT,
@@ -72,6 +77,8 @@ class SmartMaticCoordinator(ActiveBluetoothDataUpdateCoordinator[None]):
         self._next_change: CALLBACK_TYPE | None = None
         # The Updated last step entities last showed.
         self._shown_updated_last: str | None = None
+        # The time of the last read someone asked for, for "Just now".
+        self._asked_read_at: datetime | None = None
 
     # --- lifecycle
 
@@ -111,6 +118,8 @@ class SmartMaticCoordinator(ActiveBluetoothDataUpdateCoordinator[None]):
         for after, key in UPDATED_LAST_STEPS:
             if age > after:
                 return key
+        if last == self._asked_read_at and age <= UPDATED_LAST_JUST_NOW_FOR:
+            return UPDATED_LAST_JUST_NOW
         return UPDATED_LAST_WITHIN
 
     async def _on_device_event(self, _data: object) -> None:
@@ -189,6 +198,10 @@ class SmartMaticCoordinator(ActiveBluetoothDataUpdateCoordinator[None]):
 
     async def _read_now(self) -> None:
         await self.instance.connect(purpose="update status")
+        # The status it read (or shared) shows as Just now for a minute.
+        self._asked_read_at = self.instance.last_update
+        self._shown_updated_last = self.updated_last()
+        self.async_update_listeners()
         await self.instance.read_schedules_quietly()
 
     # --- schedule starts and ends
