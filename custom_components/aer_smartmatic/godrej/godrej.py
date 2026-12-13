@@ -33,7 +33,6 @@ from .const import (
     CLOCK_CHECK_ATTEMPTS,
     CLOCK_CHECK_INTERVAL,
     CLOCK_CHECK_TIMEOUT,
-    DISCONNECT_DELAY,
     SAVE_FINISH_TIMEOUT,
     STATUS_TIMEOUT,
     PROBE_TIMEOUT,
@@ -327,6 +326,9 @@ class SmartMatic:
         self.batteries_replaced_at: datetime | None = None
         self.restored_battery_percent: int | None = None
         self._link_holds = 0  # operations keeping the link open
+        self._queued = 0  # operations waiting for their turn
+        # A read-back scheduled but not yet waiting for its turn.
+        self._refresh_pending = False
         # A reply was missed: close the link when the operation ends, so a
         # late reply can't be taken for the answer to a later message.
         self._drop_link = False
@@ -1376,7 +1378,7 @@ class SmartMatic:
     async def shutdown(self) -> None:
         """Unloading: stop everything still running, then disconnect.
 
-        Only here: the idle disconnect after each exchange must not stop
+        Only here: the disconnect after each exchange must not stop
         a connection attempt in flight or the status reads after a save.
         """
         if self._link_task is not None and not self._link_task.done():
@@ -1439,9 +1441,9 @@ class SmartMatic:
         Operations run one at a time, each whole (a status read, a press
         with its checks, Identify, a schedule save), so nothing slips in
         between a check and the command it decides. The link stays open
-        throughout, and when the operation ends, however it ends, the idle
-        disconnect starts, or the link closes at once if a reply was
-        missed. Re-entrant: the steps of an operation don't queue again.
+        throughout. When the operation ends, however it ends, the link
+        closes, unless another operation is waiting for its turn (the
+        read-back after a command, a press), which then uses it. Re-entrant: the steps of an operation don't queue again.
 
         ``user``: someone is waiting for it, so it must get its turn and
         the link within CONNECT_TIMEOUT of the request, or fail (with a
@@ -1477,17 +1479,25 @@ class SmartMatic:
         if task is not None and self._command_owner is task:
             yield
             return
-        if deadline is None:
-            await self._command_lock.acquire()
-        else:
-            remaining = max(0.0, deadline - asyncio.get_running_loop().time())
-            try:
-                await asyncio.wait_for(self._command_lock.acquire(), remaining)
-            except TimeoutError as e:
-                raise DeviceBusy(
-                    f"{self.mac} is busy with another exchange "
-                    f"(no turn within {CONNECT_TIMEOUT:g} s)"
-                ) from e
+        self._queued += 1
+        try:
+            if deadline is None:
+                await self._command_lock.acquire()
+            else:
+                remaining = max(0.0, deadline - asyncio.get_running_loop().time())
+                try:
+                    await asyncio.wait_for(self._command_lock.acquire(), remaining)
+                except TimeoutError as e:
+                    raise DeviceBusy(
+                        f"{self.mac} is busy with another exchange "
+                        f"(no turn within {CONNECT_TIMEOUT:g} s)"
+                    ) from e
+        except BaseException:
+            # Gave up waiting: if the link was kept open for this, close it.
+            self._queued -= 1
+            await self.delayed_disconnect()
+            raise
+        self._queued -= 1
         self._command_owner = task
         try:
             yield
@@ -1497,8 +1507,8 @@ class SmartMatic:
 
     @contextlib.asynccontextmanager
     async def _holding_link(self) -> AsyncIterator[None]:
-        """Keep the link open until the operation ends; then start the
-        idle disconnect, or close it now if a reply was missed."""
+        """Keep the link open until the operation ends; then close it, now
+        if a reply was missed, or unless another operation is waiting."""
         self._link_holds += 1
         self._cancel_delayed_disconnect()
         try:
@@ -1521,9 +1531,16 @@ class SmartMatic:
         async with self._connect_lock:
             await self._cleanup_connection()
 
+    def _link_wanted(self) -> bool:
+        """An operation holds the link, is waiting for its turn, or is
+        about to: a read-back just scheduled may not have queued yet."""
+        return bool(self._link_holds or self._queued or self._refresh_pending)
+
     async def delayed_disconnect(self) -> None:
-        if self._link_holds:
-            return  # the operation holding the link disconnects after it
+        """Close the link once nothing wants it; an operation waiting for
+        its turn uses it instead, and closes it after."""
+        if self._link_wanted():
+            return  # whoever wants it closes it after
 
         async def _delayed_disconnect() -> None:
             if not self.client or not self.client.is_connected:
@@ -1531,18 +1548,16 @@ class SmartMatic:
                 return
 
             try:
-                _LOGGER.debug("Waiting %ss before disconnecting from %s...", DISCONNECT_DELAY, self.mac)
-                await asyncio.sleep(DISCONNECT_DELAY)
                 async with self._connect_lock:
-                    if self._link_holds:
-                        return  # an operation started meanwhile
+                    if self._link_wanted():
+                        return  # an operation started or queued meanwhile
                     if self._disconnect_task is asyncio.current_task():
                         self._disconnect_task = None
                     await self._disconnect()
             except Exception as e:
                 _LOGGER.debug("Failed to disconnect. Error: %s", e)
 
-        _LOGGER.debug("Scheduling delayed disconnect from %s...", self.mac)
+        _LOGGER.debug("Nothing else waiting: disconnecting from %s", self.mac)
         loop = asyncio.get_running_loop()
         self._cancel_delayed_disconnect()
         self._disconnect_task = loop.create_task(_delayed_disconnect())
@@ -1980,6 +1995,7 @@ class SmartMatic:
         async def _refresh() -> None:
             try:
                 async with self._operation(), self._connect_lock:
+                    self._refresh_pending = False
                     _LOGGER.debug("Reading the status of %s back after the command", self.mac)
                     await self._ensure_connected(purpose="read-back")
                     await self._ensure_subscribed()
@@ -1994,7 +2010,15 @@ class SmartMatic:
                 return
             self._reread_schedules_if_stale()
 
-        self._refresh_task = asyncio.get_running_loop().create_task(_refresh())
+        async def _refresh_then_clear() -> None:
+            try:
+                await _refresh()
+            finally:
+                self._refresh_pending = False
+
+        # The command's operation, ending, keeps the link open for it.
+        self._refresh_pending = True
+        self._refresh_task = asyncio.get_running_loop().create_task(_refresh_then_clear())
 
     async def spray_now(self) -> None:
         """Spray once, now."""

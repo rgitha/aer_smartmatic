@@ -132,7 +132,7 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_command_ack_timeout_keeps_the_link_for_the_idle_disconnect(self):
         """Its ack would carry its own number, so it can't pass for a later
-        command's: the link stays for the usual idle disconnect."""
+        command's: the link stays, to close as usual."""
         self.client.write_gatt_char.side_effect = None  # never acknowledged
         with self.assertRaises(driver.CommandNotConfirmed):
             await self.device._write_action(driver.SPRAY_NOW_MSG, 154, timeout=0.01)
@@ -279,25 +279,7 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
             finish.set()
             self.assertTrue(await poll)
 
-    async def test_pending_disconnect_is_cancelled_before_action(self):
-        await self.device.delayed_disconnect()
-        old_task = self.device._disconnect_task
-        await self.device.spray_now()
-        await asyncio.sleep(0)
-        self.assertTrue(old_task.cancelled())
-        self.client.disconnect.assert_not_awaited()
-        self.client.write_gatt_char.assert_awaited_once()
 
-    async def test_poll_cancels_a_pending_disconnect(self):
-        await self.device.delayed_disconnect()
-        old_task = self.device._disconnect_task
-        with patch.object(self.device, "_set_time", AsyncMock()), \
-             patch.object(driver, "SET_TIME_PACING", 0), \
-             patch.object(self.device, "_await_status_reply", AsyncMock()):
-            await self.device.connect()
-        await asyncio.sleep(0)
-        self.assertTrue(old_task.cancelled())
-        self.client.disconnect.assert_not_awaited()
 
     async def test_disconnect_waits_for_in_flight_action(self):
         entered = asyncio.Event()
@@ -354,12 +336,86 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         self.client.disconnect.assert_awaited_once()
 
     async def test_delayed_disconnect_does_not_cancel_itself(self):
-        with patch.object(driver, "DISCONNECT_DELAY", 0):
-            await self.device.delayed_disconnect()
-            task = self.device._disconnect_task
-            await asyncio.wait_for(task, 1)
+        await self.device.delayed_disconnect()
+        task = self.device._disconnect_task
+        await asyncio.wait_for(task, 1)
         self.assertFalse(task.cancelled())
         self.assertIsNone(self.device._disconnect_task)
+        self.client.disconnect.assert_awaited_once()
+
+    async def settle(self):
+        for _ in range(20):
+            await asyncio.sleep(0)
+
+    async def test_the_link_closes_at_once_when_nothing_is_waiting(self):
+        await self.device.spray_now()
+        await self.settle()
+        self.client.disconnect.assert_awaited_once()
+
+    async def test_the_link_stays_open_for_a_scheduled_read_back(self):
+        """The read-back is scheduled before the command's operation ends:
+        the link stays open for it, and closes after it."""
+        self.refresh_patch.stop()
+        reads = []
+
+        async def read(*args, **kwargs):
+            reads.append(self.client.disconnect.await_count)
+            return self.device.device_status
+
+        with patch.object(self.device, "get_device_status", read):
+            await self.device.spray_now()
+            await asyncio.wait_for(self.device._refresh_task, 1)
+            await self.settle()
+        self.refresh_patch.start()
+        self.assertEqual(reads, [0])  # read on the same link
+        self.client.disconnect.assert_awaited_once()
+
+    async def test_the_link_stays_open_for_a_queued_operation(self):
+        entered, finish = asyncio.Event(), asyncio.Event()
+
+        async def first():
+            async with self.device._operation():
+                entered.set()
+                await finish.wait()
+
+        events = []
+        self.client.disconnect.side_effect = lambda: events.append("disconnect")
+        write = self.client.write_gatt_char.side_effect
+
+        async def writing(char, payload):
+            events.append("write")
+            await write(char, payload)
+
+        self.client.write_gatt_char.side_effect = writing
+        one = asyncio.create_task(first())
+        await entered.wait()
+        two = asyncio.create_task(self.device.spray_now())
+        await asyncio.sleep(0.01)  # queued behind the first
+        finish.set()
+        await asyncio.wait_for(one, 1)
+        await asyncio.wait_for(two, 1)
+        await self.settle()
+        # The press used the link the first left open, then closed it.
+        self.assertEqual(events, ["write", "disconnect"])
+
+    async def test_a_request_giving_up_its_turn_closes_a_link_kept_for_it(self):
+        """A press that waited past its deadline: the link kept open for it
+        closes when it gives up."""
+        entered, finish = asyncio.Event(), asyncio.Event()
+
+        async def first():
+            async with self.device._operation():
+                entered.set()
+                await finish.wait()
+
+        one = asyncio.create_task(first())
+        await entered.wait()
+        with patch.object(driver, "CONNECT_TIMEOUT", 0.05):
+            with self.assertRaises(driver.DeviceBusy):
+                await self.device.spray_now()
+        finish.set()
+        await asyncio.wait_for(one, 1)
+        await self.settle()
         self.client.disconnect.assert_awaited_once()
 
     async def test_background_refresh_waits_for_a_poll_in_progress(self):

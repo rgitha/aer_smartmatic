@@ -1734,9 +1734,8 @@ async def test_a_never_set_clock_is_set_before_the_status_read(monkeypatch):
 
 
 async def test_a_schedule_save_keeps_the_link_open_between_steps(monkeypatch):
-    """The idle disconnect (5 s) is shorter than the pause between "remove
-    all" and the upload: the save holds the link until it has finished."""
-    monkeypatch.setattr(gm, "DISCONNECT_DELAY", 0.01)
+    """The link closes when an operation ends with nothing waiting; the
+    save holds it through the pause between "remove all" and the upload."""
     monkeypatch.setattr(gm, "SCHEDULE_PAUSE", 0.1)
     device = FakeDevice(command_char=ALL, status_frame=FRAME_308_IN)
     matic = attach(monkeypatch, device)

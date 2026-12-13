@@ -21,10 +21,6 @@ DEFAULT_COMMAND_CHAR = COMMAND_CHAR_CANDIDATES[0]
 SCHEDULE_CHAR = "6e400004-b5a3-f393-e0a9-e50e24dcca9e"
 DEFAULT_REPLY_CHAR = NOTIFY_CHAR
 
-# Seconds a link stays open after the last exchange, for a quick second
-# press (keeping it open drains the device battery). Multi-step operations (a schedule save, Identify) hold it open
-# until they finish.
-DISCONNECT_DELAY = 5
 # Seconds to wait for the status notification after asking for it. Replies
 # usually take well under a second; the slowest seen took about 3 s.
 STATUS_TIMEOUT = 5
