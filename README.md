@@ -5,6 +5,10 @@ A custom integration for the Godrej Aer Smart Matic, a battery-powered Bluetooth
 locally over Bluetooth, through an adapter on the Home Assistant host or an
 ESPHome Bluetooth proxy. No cloud account is needed.
 
+<p>
+  <img src="docs/images/device.jpg" alt="The Godrej Aer Smart Matic" width="200">
+</p>
+
 Forked from [ov1d1u/godrej_aer](https://github.com/ov1d1u/godrej_aer), with
 several quality and reliability improvements, plus support for the device's
 schedules, actions and other new features. See the
@@ -311,6 +315,8 @@ mypy --strict custom_components/aer_smartmatic
 ## License
 
 Apache License 2.0.
+
+Rights to the device photo and the trademarked names belong to Godrej.
 
 ## Contributions
 
